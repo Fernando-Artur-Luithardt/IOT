@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vale do Alto · Fazenda IoT</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAACQSURBVFhHYzCM1Ps/kJgBXYDeeNQBow4YWg648+4pURhdHz5MkQMql/eAMbo4uj58ePA7AN1wYhxAimNGHYDVATCDqY3R7Rm8DkAPRlwYZjC6OC6Mbg9ZDnCvckDBow4AOQBdDITR9Q0fByBjWCJEt3zkOQBdHBdGt2fwO2Bpri1V8NBzAD3xqANGHTDgDgAAjhj06TgvWFEAAAAASUVORK5CYII=">
+<style>
+:root{color-scheme:light;--ink:#263c26;--leaf:#31592e;--paper:#fffaf0;--line:#dfd2ad;--gold:#e4a144}
+*{box-sizing:border-box}body{margin:0;background:#f2ecd9;color:var(--ink);font:15px system-ui,sans-serif}
+main{width:min(1120px,calc(100% - 32px));margin:auto;padding:22px 0 40px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+h1,h2{font-family:Georgia,serif;margin:0}h1{font-size:clamp(28px,4vw,42px)}h2{font-size:24px}
+.top p{margin:2px 0;color:#52634b}
+.connection,.badge{display:inline-block;padding:6px 10px;border-radius:8px;background:#f1e4c5;color:#654610;font-weight:700;font-size:13px}
+.ok{background:#e0edcc;color:#31592e}.hero{position:relative;overflow:hidden;border:3px solid #526b36;border-radius:16px;background:#89bc68;box-shadow:0 5px #c7b78e}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated}
+.map-nav{display:grid;grid-template-columns:1fr 1fr;gap:10px;position:absolute;bottom:10px;inset-inline:12px}
+.map-nav a{justify-self:center;text-decoration:none;padding:6px 12px;background:#fff1c9;color:#3d331e;border:2px solid #8c6135;box-shadow:0 3px #6b492e;border-radius:6px;font-weight:750;font-size:clamp(11px,2vw,15px)}
+.notice{margin:12px 0;min-height:1.4em;color:#654610;font-size:14px}.plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.plot{scroll-margin:12px;background:var(--paper);border:2px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 3px #e4d9ba}
+.plot header{display:flex;justify-content:space-between;align-items:start;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.plot header small{color:#53664a}.sensors,.devices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tile{min-width:0;background:#f4eedc;border-radius:9px;padding:10px}.tile label,.device span:first-child{font-weight:650;display:block}
+.number{display:block;font-size:25px;font-weight:800;margin:3px 0}.scale{position:relative;height:8px;background:#dcd3b7;border-radius:5px;margin:8px 0}
+.scale span{display:block;height:100%;background:#6e9b59;border-radius:5px}.scale i{position:absolute;top:-2px;height:12px;width:2px;background:#7a4c25}
+.tile small{color:#53634a}.device{border:1px solid var(--line);border-radius:9px;padding:8px;display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.devices{margin-top:9px}.device strong{font-size:12px;border-radius:5px;background:#eae4d5;padding:4px 6px}.device .active{background:#dcecc8;color:#325729}
+footer{font-size:13px;color:#52634b;margin-top:14px}
+@media(max-width:680px){.plots{grid-template-columns:1fr}.plot{padding:12px}.map-nav{bottom:6px}.map-nav a{padding:3px 7px}}
+</style>
+<main>
+<header class="top"><div><h1>Vale do Alto</h1><p>Fazenda IoT · Espécies nativas</p></div><span id="connection" class="connection" role="status">Consultando Supabase</span></header>
+<section class="hero" aria-label="Estufa com os talhões da aroeira-vermelha e do ingá"><canvas id="world" width="400" height="170" aria-hidden="true"></canvas><nav class="map-nav" aria-label="Talhões"><a href="#aroeira-vermelha">Aroeira-vermelha</a><a href="#inga">Ingá</a></nav></section>
+<p id="notice" class="notice" role="status"></p>
+<section class="plots" id="plots" aria-label="Medições e atuadores"></section>
+<footer id="updated">Fonte dos dados · Supabase</footer>
+</main>
+<script>
+const species = [
+  { id:'aroeira-vermelha', title:'Aroeira-vermelha', scientific:'Schinus terebinthifolia', x:100, colors:['#315138','#638540','#b84f37'],
+    sensors:[['umidade-solo','Umidade do solo','%',100,30,'<'],['luminosidade','Luminosidade','%',100,90,'>']],
+    devices:[['irrigacao','Irrigação'],['sombreamento','Sombreamento']] },
+  { id:'inga', title:'Ingá', scientific:'Inga', x:300, colors:['#294d35','#57874a','#9bba63'],
+    sensors:[['umidade-solo','Umidade do solo','%',100,60,'<'],['temperatura','Temperatura','°C',50,30,'>']],
+    devices:[['irrigacao','Irrigação'],['ventilacao','Ventilação']] }
+];
+const number = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
+const time = new Intl.DateTimeFormat('pt-BR',{timeStyle:'medium'});
+const plots = document.querySelector('#plots');
+const connection = document.querySelector('#connection');
+const notice = document.querySelector('#notice');
+const updated = document.querySelector('#updated');
+const canvas = document.querySelector('#world');
+const ctx = canvas.getContext('2d');
+let lastData;
+function rect(color,x,y,w,h){ctx.fillStyle=color;ctx.fillRect(x,y,w,h);}
+function line(color,x,y,endX,endY,width=1){
+  ctx.strokeStyle=color;ctx.lineWidth=width;
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(endX,endY);ctx.stroke();
+}
+function active(plant, device){
+  const readings=lastData?.leituras.filter(row=>row.especie===plant.id)||[];
+  const state=lastData?.estados.find(row=>row.especie===plant.id)?.estado;
+  const recent=readings.some(row=>Date.now()-Date.parse(row.medido_em)<=30000);
+  return recent && state!=='OFFLINE' && lastData.atuadores.some(row=>
+    row.especie===plant.id && row.atuador===device && row.ligado);
+}
+function sprinkler(x,y,direction,on,frame){
+  rect('#254a57',x-1,y-10,3,12);
+  rect('#6aabc1',x-3,y-13,7,4);
+  rect('#e4f4f0',x-2,y-13,3,1);
+  if(!on) return;
+  for(let arc=0;arc<3;arc++){
+    for(let step=0;step<7;step++){
+      const t=((step*2+frame+arc)%15)/15;
+      rect(step%2?'#9ff0ff':'#54c6ef',Math.round(x+direction*t*(23+arc*6)),
+        Math.round(y-11-4*t*(1-t)*(17-arc*4)+12*t),2,2);
+    }
+  }
+}
+function pump(x,y,on){
+  rect('#858b6b',x-11,y+9,26,4);
+  rect('#253f48',x-9,y,21,10);
+  rect('#567486',x-7,y-2,14,11);
+  rect('#94b2bb',x-5,y,9,2);
+  rect('#304b58',x+7,y+1,7,7);
+  rect(on?'#bded75':'#8c9b96',x-4,y+4,3,3);
+}
+function fan(x,y,on,frame){
+  rect('#31524b',x-15,y-15,30,30);
+  rect('#aac9bb',x-13,y-13,26,26);
+  rect('#45655e',x-10,y-10,20,20);
+  for(let i=0;i<4;i++){
+    const angle=i*Math.PI/2+(on?frame*Math.PI/10:0);
+    line(on?'#d5eee4':'#94b0a6',x,y,x+Math.cos(angle)*8,y+Math.sin(angle)*8,3);
+  }
+  rect('#d4d8c5',x-2,y-2,4,4);
+  if(on) for(let i=0;i<3;i++) line('#e0f5e6',x-19-(frame+i*2)%5,y-5+i*5,x-26-(frame+i*2)%5,y-5+i*5);
+}
+function draw(frame=0){
+  rect('#a0c77c',0,0,400,170);
+  rect('#d4e7bf',0,0,400,43);
+  ctx.fillStyle='#dceee5';
+  ctx.beginPath();ctx.moveTo(7,55);ctx.lineTo(76,8);ctx.lineTo(324,8);ctx.lineTo(393,55);ctx.fill();
+  rect('#bed9c7',7,55,386,30);
+  for(const x of [7,76,156,244,324,393]){
+    line('#638879',x,55,x,87,2);
+    line('#9cbdad',x,55,76+(x-7)*248/386,8,1);
+  }
+  line('#467467',7,55,76,8,3);line('#467467',76,8,324,8,3);
+  line('#467467',324,8,393,55,3);line('#467467',7,55,393,55,3);
+  line('#f5fff5',22,49,77,13,1);line('#f5fff5',137,15,195,15,2);
+  rect('#8cab79',0,84,400,86);
+  rect('#d8c5a0',184,85,32,85);
+  for(let y=88;y<170;y+=10) line('#b9a580',185,y,215,y);
+  for(const plant of species){
+    const x=plant.x;
+    const watering=active(plant,'irrigacao');
+    rect('#6e8b5d',x-72,93,144,55);
+    rect('#9a693f',x-69,90,138,53);
+    for(let y=93;y<141;y+=6)rect(y%4===1?'#b28453':'#805438',x-66,y,132,2);
+    rect('#e9c88d',x-70,89,140,3);rect('#c49a66',x-70,143,140,3);
+    rect('#613c26',x-4,69,8,46);
+    rect('#8d5b33',x-3,69,3,44);
+    const [shadow,leaf,accent]=plant.colors;
+    rect(shadow,x-28,68,56,26);rect(shadow,x-20,60,40,39);
+    rect(leaf,x-22,69,44,18);rect(leaf,x-14,63,28,29);
+    rect('#8aab55',x-13,64,19,4);
+    for(let i=0;i<9;i++)rect(accent,x-17+(i*11)%36,70+(i*7)%15,3,3);
+    rect('#416477',x-51,126,102,3);
+    sprinkler(x-49,126,1,watering,frame);
+    sprinkler(x+49,126,-1,watering,frame);
+    pump(x+58,132,watering);
+  }
+  rect('#667d74',55,48,3,50);rect('#667d74',143,48,3,50);
+  const shade=active(species[0],'sombreamento');
+  rect('#233d35',54,46,94,4);
+  if(shade){
+    rect('#355549',56,49,90,9);
+    for(let x=57;x<146;x+=3)for(let y=50;y<58;y+=3)rect('#8aab90',x,y,1,1);
+    rect('#263d35',55,57,92,2);
+  }else{
+    rect('#55786a',57,48,25,5);
+    for(let x=60;x<81;x+=4)rect('#8cae9e',x,49,1,3);
+  }
+  fan(351,68,active(species[1],'ventilacao'),frame);
+  line('#467467',7,55,7,170,3);line('#467467',393,55,393,170,3);
+}
+function render(data){
+  plots.replaceChildren();
+  for(const plant of species){
+    const card=document.createElement('article');
+    card.className='plot';card.id=plant.id;
+    const readings=data?.leituras.filter(row=>row.especie===plant.id)||[];
+    const state=data?.estados.find(row=>row.especie===plant.id)?.estado;
+    const fresh=readings.length&&Math.max(...readings.map(row=>Date.parse(row.medido_em)))>=Date.now()-30000;
+    card.innerHTML='<header><div><h2></h2><small></small></div><span class="badge"></span></header><div class="sensors"></div><div class="devices"></div>';
+    card.querySelector('h2').textContent=plant.title;
+    card.querySelector('header small').textContent=plant.scientific;
+    const badge=card.querySelector('.badge');
+    badge.textContent=!state?'Sem dados':!fresh&&state!=='OFFLINE'?'Leituras antigas':state;
+    badge.classList.toggle('ok',!!fresh&&['NORMAL','ATUANDO'].includes(state));
+    for(const [id,label,unit,max,limit,operator] of plant.sensors){
+      const reading=readings.find(row=>row.sensor===id);
+      const tile=document.createElement('div');tile.className='tile';
+      tile.innerHTML='<label></label><strong class="number"></strong><div class="scale" aria-hidden="true"><span></span><i></i></div><small></small>';
+      tile.querySelector('label').textContent=label;
+      const value=reading?.valor;
+      tile.querySelector('.number').textContent=value==null?'—':number.format(value)+' '+unit;
+      tile.querySelector('.scale span').style.width=Math.max(0,Math.min(100,value/max*100))+'%';
+      tile.querySelector('.scale i').style.left=limit/max*100+'%';
+      tile.querySelector('small').textContent='Aciona em '+operator+' '+limit+' '+unit;
+      card.querySelector('.sensors').append(tile);
+    }
+    for(const [id,label] of plant.devices){
+      const device=data?.atuadores.find(row=>row.especie===plant.id&&row.atuador===id);
+      const tile=document.createElement('div');tile.className='device';
+      tile.innerHTML='<span></span><strong></strong>';
+      tile.firstChild.textContent=label;
+      tile.lastChild.textContent=device?(device.ligado?'Ligado':'Desligado'):'Sem dado';
+      tile.lastChild.classList.toggle('active',!!device?.ligado&&!!fresh);
+      card.querySelector('.devices').append(tile);
+    }
+    plots.append(card);
+  }
+  draw();
+}
+async function refresh(){
+  try{
+    const response=await fetch('/api/fazenda');
+    const data=await response.json();
+    if(!response.ok){notice.textContent=data.erro;throw new Error('Supabase');}
+    lastData=data;connection.textContent='Supabase conectado';connection.classList.add('ok');notice.textContent='';
+    render(data);
+    updated.textContent='Fonte dos dados · Supabase · Consulta às '+time.format(new Date());
+  }catch(error){
+    connection.textContent='Aguardando Supabase';connection.classList.remove('ok');
+    if(error.message!=='Supabase')notice.textContent='Não foi possível atualizar as leituras.';
+    if(lastData) notice.textContent+=' Exibindo a última consulta bem-sucedida.';
+  }finally{setTimeout(refresh,5000);}
+}
+render();refresh();
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+setInterval(()=>{if(!document.hidden&&!reducedMotion.matches)draw(Math.floor(performance.now()/115)%150);},115);
+</script>
+</html>
